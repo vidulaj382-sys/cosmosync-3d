@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CosmoSync Stage 3D</title>
+<meta name="description" content="Interactive 3D digital twin of a nitrogen leak-test stage with real measured lab data.">
+</head>
+<body>
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Sora:wght@600;700&display=swap">
+<style>
+/* Layout concept: a 3D stage viewer fills the left; a calm instrument column (controls, readouts, two charts) sits on the right. Dark-first, teal instrument accent. */
+:root{
+  --bg:#EDF1F4; --panel:#FFFFFF; --panel2:#F4F7F9; --ink:#0E1A24; --muted:#58697A; --line:#D2DAE1;
+  --accent:#07808F; --accent-ink:#FFFFFF; --ok:#1C8050; --warn:#B26A00; --crit:#C62F35;
+  --tank:#9FB1C0; --tank-edge:#5E7384; --gas:#07808F; --plume:#C62F35;
+  --f-display:"Sora",system-ui,sans-serif; --f-body:"IBM Plex Sans",system-ui,sans-serif; --f-mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0A1017; --panel:#111A24; --panel2:#0D151D; --ink:#E4ECF2; --muted:#8C9EAE; --line:#243240;
+  --accent:#38D2E2; --accent-ink:#031A1E; --ok:#3DD68C; --warn:#F2A93B; --crit:#FF6368;
+  --tank:#3A5063; --tank-edge:#8FB0C6; --gas:#38D2E2; --plume:#FF6368; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0A1017; --panel:#111A24; --panel2:#0D151D; --ink:#E4ECF2; --muted:#8C9EAE; --line:#243240;
+  --accent:#38D2E2; --accent-ink:#031A1E; --ok:#3DD68C; --warn:#F2A93B; --crit:#FF6368;
+  --tank:#3A5063; --tank-edge:#8FB0C6; --gas:#38D2E2; --plume:#FF6368; color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);font:14px/1.5 var(--f-body);padding-block:14px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:12px}
+h1{font:700 22px/1.2 var(--f-display);margin:0;letter-spacing:-.01em;text-wrap:balance}
+header p{margin:0;color:var(--muted);max-width:68ch;min-width:0}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:14px;align-items:start}
+.stage{position:relative;height:min(78vh,720px);min-height:420px;border:1px solid var(--line);border-radius:10px;overflow:hidden;
+  background:radial-gradient(120% 90% at 50% 20%,var(--panel) 0%,var(--panel2) 70%)}
+.stage canvas{display:block;width:100%;height:100%;touch-action:none}
+.chip{position:absolute;left:0;top:0;transform:translate(-999px,-999px);pointer-events:auto;cursor:pointer;
+  font:600 11px/1.2 var(--f-mono);padding:4px 7px;border-radius:5px;background:var(--panel);border:1px solid var(--line);color:var(--ink);white-space:nowrap;
+  box-shadow:0 2px 10px #0003;transition:border-color .12s,background .12s}
+.chip small{display:block;font:500 10px var(--f-mono);color:var(--muted)}
+.chip b{font-weight:600}
+.chip.warn{border-color:var(--warn)}.chip.crit{border-color:var(--crit);background:color-mix(in srgb,var(--crit) 14%,var(--panel))}
+.chip.sel{outline:2px solid var(--accent);outline-offset:1px}
+.hud{position:absolute;left:12px;bottom:10px;right:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;pointer-events:none}
+.hud>*{pointer-events:auto}
+.hint{font:500 11px var(--f-mono);color:var(--muted);background:color-mix(in srgb,var(--panel) 86%,transparent);padding:4px 8px;border-radius:5px;border:1px solid var(--line)}
+.tools{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:6px}
+button,select{font:500 12.5px var(--f-body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
+.card h2{font:600 11px/1.2 var(--f-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ctl{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin-bottom:12px}
+.ctl label{font-weight:500}.ctl output{font:600 13px var(--f-mono);color:var(--accent);text-align:right}
+.ctl input[type=range]{grid-column:1/3;width:100%;accent-color:var(--accent)}
+.ctl small{grid-column:1/3;color:var(--muted);font-size:12px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-radius:0;border-right:1px solid var(--line)}.seg button:last-child{border-right:0}
+.kv{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0}
+.kv dt{color:var(--muted)}.kv dd{margin:0;font:600 13px var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;font:600 11px var(--f-mono);padding:2px 8px;border-radius:5px;border:1px solid currentColor}
+.who{display:grid;grid-template-columns:96px 1fr 44px;gap:6px 8px;align-items:center;font-size:12.5px}
+.who .bar{height:8px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);position:relative;overflow:hidden}
+.who .bar i{position:absolute;inset:0 auto 0 0;background:var(--muted);border-radius:4px}
+.who .bar i.hit{background:var(--ok)}
+.who .bar s{position:absolute;top:-1px;bottom:-1px;width:1px;background:var(--ink);opacity:.5}
+.who span.z{font:600 11px var(--f-mono);text-align:right;font-variant-numeric:tabular-nums}
+.who .nm{cursor:pointer;border:0;background:none;padding:0;text-align:left;color:var(--ink);font-size:12.5px}
+.who .nm:hover{color:var(--accent)}
+canvas.chart{width:100%;height:132px;display:block}
+.note{color:var(--muted);font-size:12px;margin:6px 0 0}
+.sel-info{border-left:3px solid var(--accent);padding:2px 0 2px 10px;margin-top:8px;font-size:12.5px}
+.who.wide{grid-template-columns:132px 1fr 52px}.who .nm.on{color:var(--accent);font-weight:600}.who .bar i.sel{background:var(--accent)}
+footer{margin-top:14px;color:var(--muted);font-size:12px;max-width:90ch}
+@media (max-width:980px){.app{grid-template-columns:minmax(0,1fr)}.stage{height:62vh}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<header>
+  <h1>CosmoSync Stage 3D</h1>
+  <p>A nitrogen-filled test stage at 210 bar. Place a leak on the tank, change its size, and see which sensors notice it and why a falling pressure curve alone cannot tell a leak from cooling gas. Switch to Lab data to replay real measured leaks through capillary tubes.</p>
+</header>
+
+<div class="app">
+  <div class="stage" id="stage" aria-label="3D view of the rocket test stage. Drag to orbit, scroll to zoom, click the tank to place a leak.">
+    <div class="tools">
+      <button id="bXray" aria-pressed="false" title="See the nitrogen inside">X-ray</button>
+      <button id="bLabels" aria-pressed="true" title="Show sensor labels">Sensors</button>
+      <button id="bSpin" aria-pressed="false" title="Slowly rotate the view">Spin</button>
+      <button id="bView" title="Move the camera to the leak">Zoom to leak</button>
+    </div>
+    <div class="hud"><span class="hint">Drag to orbit · scroll to zoom · click the tank to place the leak</span><span class="hint" id="modeHint" hidden></span></div>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>Data source</h2>
+      <div class="seg" id="modeSeg" role="group" aria-label="Data source">
+        <button data-mode="sim" aria-pressed="true">Simulated stage</button><button data-mode="lab" aria-pressed="false">Lab data</button>
+      </div>
+      <p class="note" id="modeNote">Physics model of the full stage, all 8 sensors.</p>
+    </section>
+  <div class="col" id="simPanel">
+    <section class="card">
+      <h2>Leak</h2>
+      <div class="ctl">
+        <label for="d">Hole diameter</label><output id="dOut">60 µm</output>
+        <input id="d" type="range" min="0" max="1000" value="570" aria-describedby="dNote">
+        <small id="dNote">A human hair is about 70 µm. Range used by CosmoSync: 5 to 400 µm.</small>
+      </div>
+      <div class="row" style="margin-bottom:12px">
+        <div class="seg" role="group" aria-label="Leak presets">
+          <button data-d="0">None</button><button data-d="12">Micro</button><button data-d="60">Moderate</button><button data-d="250">Gross</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <label for="dt0">Gas still cooling after fill</label><output id="dtOut">8 K</output>
+        <input id="dt0" type="range" min="0" max="15" step="1" value="8">
+        <small>Filling heats the gas. Cooling lowers pressure even with no leak. Changing this restarts the hold.</small>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Hold phase</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button id="bPlay" aria-pressed="true">Pause</button>
+        <button id="bReset">Restart</button>
+        <div class="seg" role="group" aria-label="Simulation speed" id="speed">
+          <button data-s="1">1×</button><button data-s="30">30×</button><button data-s="120" aria-pressed="true">120×</button><button data-s="400">400×</button>
+        </div>
+      </div>
+      <dl class="kv" id="kv"></dl>
+    </section>
+
+    <section class="card">
+      <h2>Which sensors notice it?</h2>
+      <div class="who" id="who"></div>
+      <p class="note">Signal divided by that sensor's noise, over a 60 s window. Past the line (3) a sensor sees the leak. Click a name to inspect it.</p>
+      <div class="sel-info" id="selInfo" hidden></div>
+    </section>
+  </div>
+  <div class="col" id="labPanel" hidden>
+    <section class="card">
+      <h2>Lab experiment</h2>
+      <div class="row" style="margin-bottom:10px"><div class="seg" id="gasSeg" role="group" aria-label="Gas"></div></div>
+      <div class="row" style="margin-bottom:10px"><span>Capillary length</span><div class="seg" id="capSeg" role="group" aria-label="Capillary length"><button data-cap="100">100 mm</button><button data-cap="20">20 mm</button></div></div>
+      <div class="row" style="margin-bottom:10px"><button id="bPlayL" aria-pressed="true">Pause</button><button id="bResetL">Restart</button>
+        <div class="seg" id="speedL" role="group" aria-label="Replay speed"><button data-ls="30">30×</button><button data-ls="90" aria-pressed="true">90×</button><button data-ls="300">300×</button></div></div>
+      <div class="ctl"><label for="lscrub">Time</label><output id="lOut">0 s</output>
+        <input id="lscrub" type="range" min="0" max="900" step="1" value="0">
+        <small>31 readings, 30 s apart. Only pressure and temperature were measured; the other six sensors have no data.</small></div>
+    </section>
+    <section class="card"><h2>Measured and fitted</h2><dl class="kv" id="lkv"></dl></section>
+    <section class="card"><h2>All 10 experiments</h2><div class="who wide" id="cmp"></div>
+      <p class="note" id="cmpNote"></p></section>
+  </div>
+
+    <section class="card">
+      <h2 id="c1t">Pressure as measured</h2>
+      <canvas class="chart" id="c1" role="img" aria-label="Measured pressure change over time"></canvas>
+      <h2 id="c2t" style="margin-top:12px">After temperature correction</h2>
+      <canvas class="chart" id="c2" role="img" aria-label="Temperature-corrected pressure change over time"></canvas>
+      <p class="note" id="chartNote"></p>
+    </section>
+  </div>
+</div>
+
+<footer>Same physics as the CosmoSync simulator: ideal gas in 0.85 m³, wall heat exchange, choked-orifice leak (discharge coefficient 0.8), and its sensor model without noise. Where the leak sits on the tank is for the picture only; the real prototype does not locate leaks.</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function(){
+"use strict";
+/* ---------------- physics (matches backend/cosmosync/simulator.py) ---------------- */
+const V=0.85, R=296.8, G=1.4, CP=R*G/(G-1), CV=CP-R, PATM=101325, TREF=293.15, TAMB=293.15, TAU=600, CD=0.8;
+const CHOKE=Math.sqrt(G)*Math.pow(2/(G+1),(G+1)/(2*(G-1)));
+const area=d=>Math.PI/4*Math.pow(d*1e-6,2);
+const mdotLeak=(P,T,d)=>d<=0?0:CD*area(d)*P*CHOKE/Math.sqrt(R*T);
+const hA=200*CV/TAU;
+function newState(dT0){const T=TAMB+dT0; return {t:0,T,m:210e5*V/(R*T)}}
+function stepState(s,d,dt){
+  const P=s.m*R*s.T/V, ml=mdotLeak(P,s.T,d);
+  s.T+=(hA*(TAMB-s.T)-ml*R*s.T)/(s.m*CV)*dt; s.m-=ml*dt; s.t+=dt; return ml;
+}
+const Pof=s=>s.m*R*s.T/V/1e5;
+/* sensor model, noise-free expectation (simulator.py) and noise sigmas */
+const CAP=0.85, KTR=1.5e6;
+const SENS=[
+ {k:'pressure',code:'PT-01',name:'Pressure',unit:'bar',sigma:0.03,a:200,y:1.55,tip:'Gas pressure. It falls with a leak, but also when the gas cools.'},
+ {k:'temperature',code:'TT-02',name:'Temperature',unit:'K',a:325,y:1.0,tip:'Gas temperature. Lets the system remove the cooling effect from the pressure curve.'},
+ {k:'flow',code:'MF-02',name:'Mass flow',unit:'mg/s',sigma:4,a:95,y:-0.15,tip:'Flow caught in the collection enclosure around the tank.'},
+ {k:'trace',code:'TG-01',name:'Trace gas',unit:'ppm',sigma:0.25,a:150,y:0.35,tip:'A sniffer measures tracer gas escaping. Reacts to very small leaks.'},
+ {k:'acoustic',code:'AC-04',name:'Acoustic',unit:'dB',sigma:0.8,a:20,y:0.9,tip:'Ultrasonic microphone. Escaping gas hisses at high frequency.'},
+ {k:'vibration',code:'VB-01',name:'Vibration',unit:'g',sigma:0.004,a:270,y:-1.6,tip:'Accelerometer. Only larger leaks shake the structure.'},
+ {k:'strain',code:'SG-03',name:'Strain',unit:'µε',sigma:0.8,a:60,y:1.25,tip:'Wall stretch under pressure. A second, independent pressure indicator.'},
+ {k:'level',code:'LV-01',name:'Bubble level',unit:'mm',sigma:0.15,a:240,y:-0.7,tip:'Bubble-test reservoir level. Falls slowly with a leak.'}];
+function sensorValues(s,ml,P0bar){
+  const P=Pof(s), bg=5.8;
+  return {pressure:P, temperature:s.T, flow:ml*CAP*1e6, trace:bg+KTR*CAP*ml, acoustic:33+6*Math.log10(1+ml/2e-7),
+    vibration:0.05+0.012*Math.log10(1+ml/5e-5), strain:4.76*P+3*(s.T-TAMB), level:100-ml*CAP*60*s.t};
+}
+function zScores(s,ml,hist){
+  // signal over noise for a 60 s window
+  const out={}, n=hist.length, last=hist[n-1];
+  let dPc=0;
+  if(n>1){const i0=Math.max(0,n-1-Math.round(60/SAMPLE)); dPc=hist[i0].pc-last.pc}   // compensated drop over ~60 s (bar)
+  out.pressure=Math.max(dPc,0)/0.03;
+  out.temperature=0;
+  out.flow=ml*CAP*1e6/4;
+  out.trace=KTR*CAP*ml/0.25;
+  out.acoustic=6*Math.log10(1+ml/2e-7)/0.8;
+  out.vibration=0.012*Math.log10(1+ml/5e-5)/0.004;
+  out.strain=4.76*Math.max(dPc,0)/0.8;
+  out.level=ml*CAP*3600/0.15;
+  return out;
+}
+const SAMPLE=5;
+
+/* ---------------- app state ---------------- */
+let mode='sim', diam=60, dT0=8, speed=120, playing=true, xray=false, labelsOn=true, spin=false, selected=null;
+let st=newState(dT0), ref=newState(dT0), hist=[], mlNow=0, accum=0;
+const P0=Pof(st);
+function resetSim(){st=newState(dT0); ref=newState(dT0); hist=[]; accum=0; mlNow=0; pushSample()}
+function pushSample(){const P=Pof(st), Pr=Pof(ref); hist.push({t:st.t,p:P,pc:P*TREF/st.T,pr:Pr,P0:hist.length?hist[0].p:P,pc0:hist.length?hist[0].pc:P*TREF/st.T})}
+
+/* ---------------- three.js scene ---------------- */
+const stage=document.getElementById('stage');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+stage.insertBefore(renderer.domElement,stage.firstChild);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(38,1,0.1,100); camera.position.set(7.4,2.0,9.4);
+const controls=new THREE.OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true; controls.dampingFactor=0.08; controls.minDistance=3; controls.maxDistance=22; controls.target.set(0,-0.4,0);
+controls.maxPolarAngle=Math.PI*0.62;
+scene.add(new THREE.HemisphereLight(0xffffff,0x334455,0.9));
+const key=new THREE.DirectionalLight(0xffffff,0.9); key.position.set(4,6,5); scene.add(key);
+const rim=new THREE.DirectionalLight(0x88ccff,0.5); rim.position.set(-5,2,-4); scene.add(rim);
+
+const prof=[[0,3.0],[0.35,2.95],[0.7,2.75],[0.92,2.4],[1,2.0],[1,-2.0],[0.94,-2.4],[0,-2.5]].map(p=>new THREE.Vector2(p[0],p[1]));
+const tankMat=new THREE.MeshStandardMaterial({color:0x3a5063,metalness:0.55,roughness:0.38,transparent:true,opacity:1,side:THREE.DoubleSide});
+const tank=new THREE.Mesh(new THREE.LatheGeometry(prof,72),tankMat); scene.add(tank);
+const edgeMat=new THREE.LineBasicMaterial({color:0x8fb0c6,transparent:true,opacity:0.5});
+for(const y of [2.0,-2.0,0.0]){const c=new THREE.Mesh(new THREE.TorusGeometry(1.002,0.012,8,96),new THREE.MeshBasicMaterial({color:0x8fb0c6,transparent:true,opacity:y===0?0.25:0.6})); c.rotation.x=Math.PI/2; c.position.y=y; scene.add(c)}
+const skirtMat=new THREE.MeshStandardMaterial({color:0x2b3a47,metalness:0.4,roughness:0.6});
+const skirt=new THREE.Mesh(new THREE.CylinderGeometry(0.92,0.98,0.7,48,1,true),skirtMat); skirt.position.y=-2.55; scene.add(skirt);
+const bell=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.82,1.1,48,1,true),new THREE.MeshStandardMaterial({color:0x6b7c8a,metalness:0.7,roughness:0.35,side:THREE.DoubleSide})); bell.position.y=-3.3; scene.add(bell);
+const grid=new THREE.GridHelper(14,28,0x66788a,0x66788a); grid.position.y=-3.9; grid.material.transparent=true; grid.material.opacity=0.22; scene.add(grid);
+
+/* gas inside (x-ray) */
+const NG=1100, gpos=new Float32Array(NG*3), gvel=new Float32Array(NG*3);
+for(let i=0;i<NG;i++){const r=0.93*Math.sqrt(Math.random()),a=Math.random()*6.283;gpos[i*3]=r*Math.cos(a);gpos[i*3+1]=(Math.random()-0.5)*3.8;gpos[i*3+2]=r*Math.sin(a);
+  gvel[i*3]=Math.random()-0.5;gvel[i*3+1]=Math.random()-0.5;gvel[i*3+2]=Math.random()-0.5}
+const ggeo=new THREE.BufferGeometry(); ggeo.setAttribute('position',new THREE.BufferAttribute(gpos,3));
+const gmat=new THREE.PointsMaterial({color:0x38d2e2,size:0.045,transparent:true,opacity:0.0,depthWrite:false,blending:THREE.AdditiveBlending});
+const gas=new THREE.Points(ggeo,gmat); scene.add(gas);
+
+/* sensors */
+const sensorRoot=new THREE.Group(); scene.add(sensorRoot);
+const chips=[];
+SENS.forEach(s=>{
+  const a=s.a*Math.PI/180, r=1.03, pos=new THREE.Vector3(r*Math.cos(a),s.y,r*Math.sin(a));
+  const m=new THREE.Mesh(new THREE.SphereGeometry(0.065,16,12),new THREE.MeshBasicMaterial({color:0x38d2e2})); m.position.copy(pos); sensorRoot.add(m);
+  const el=document.createElement('button'); el.className='chip'; el.type='button'; el.setAttribute('aria-label',s.name);
+  el.innerHTML='<span>'+s.code+'</span><small></small>'; stage.appendChild(el);
+  el.addEventListener('click',()=>select(s.k));
+  chips.push({s,m,el,pos,small:el.querySelector('small')});
+});
+
+/* leak marker + plume */
+let leakNormal=new THREE.Vector3(Math.cos(0.7),0,Math.sin(0.7)), leakPos=new THREE.Vector3();
+const ring=new THREE.Mesh(new THREE.RingGeometry(0.07,0.1,40),new THREE.MeshBasicMaterial({color:0xff6368,side:THREE.DoubleSide,transparent:true,opacity:0.9,depthWrite:false})); scene.add(ring);
+const core=new THREE.Mesh(new THREE.SphereGeometry(0.035,12,10),new THREE.MeshBasicMaterial({color:0xff6368})); scene.add(core);
+const NP=1600, ppos=new Float32Array(NP*3), pvel=new Float32Array(NP*3), plife=new Float32Array(NP).fill(0);
+for(let i=0;i<NP;i++){ppos[i*3+1]=-999}
+const pgeo=new THREE.BufferGeometry(); pgeo.setAttribute('position',new THREE.BufferAttribute(ppos,3));
+const pmat=new THREE.PointsMaterial({color:0xff6368,size:0.07,transparent:true,opacity:0.8,depthWrite:false,blending:THREE.AdditiveBlending});
+const plume=new THREE.Points(pgeo,pmat); scene.add(plume);
+function placeLeak(n,y){
+  leakNormal.set(n.x,0,n.z).normalize();
+  const yy=Math.max(-1.95,Math.min(1.95,y)); leakPos.set(leakNormal.x*1.012,yy,leakNormal.z*1.012);
+  ring.position.copy(leakPos); core.position.copy(leakPos);
+  ring.lookAt(leakPos.clone().add(leakNormal)); chips.forEach(()=>{});
+}
+placeLeak(new THREE.Vector3(Math.cos(0.7),0,Math.sin(0.7)),0.3);
+
+const ray=new THREE.Raycaster(), mouse=new THREE.Vector2(); let downAt=null;
+renderer.domElement.addEventListener('pointerdown',e=>{downAt=[e.clientX,e.clientY]});
+renderer.domElement.addEventListener('pointerup',e=>{
+  if(!downAt||Math.hypot(e.clientX-downAt[0],e.clientY-downAt[1])>5)return; downAt=null;
+  const rc=renderer.domElement.getBoundingClientRect();
+  mouse.set(((e.clientX-rc.left)/rc.width)*2-1,-((e.clientY-rc.top)/rc.height)*2+1); ray.setFromCamera(mouse,camera);
+  const hit=ray.intersectObject(tank)[0];
+  if(hit&&hit.point.y<2.0&&hit.point.y>-2.0){placeLeak(hit.point.clone().setY(0),hit.point.y); if(diam<=0){setDiam(60)}}
+});
+
+let theme={};
+function readTheme(){
+  const cs=getComputedStyle(document.documentElement), g=n=>cs.getPropertyValue(n).trim();
+  theme={tank:g('--tank'),edge:g('--tank-edge'),gas:g('--gas'),plume:g('--plume'),ink:g('--ink'),muted:g('--muted'),line:g('--line'),accent:g('--accent'),ok:g('--ok'),warn:g('--warn'),crit:g('--crit'),panel:g('--panel')};
+  tankMat.color.set(theme.tank); gmat.color.set(theme.gas); pmat.color.set(theme.plume); ring.material.color.set(theme.plume); core.material.color.set(theme.plume);
+  grid.material.color.set(theme.muted);
+  chips.forEach(c=>c.m.material.color.set(theme.accent));
+  drawCharts();
+}
+new MutationObserver(readTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',readTheme);
+
+function resize(){const w=stage.clientWidth,h=stage.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix()}
+new ResizeObserver(resize).observe(stage); resize();
+
+/* ---------------- UI ---------------- */
+const $=id=>document.getElementById(id);
+const dFromSlider=v=>v<=0?0:Math.round(5*Math.pow(80,(v-1)/999)*10)/10;     // 5 .. 400 µm, log scale
+const sliderFromD=d=>d<=0?0:Math.round(1+999*Math.log(d/5)/Math.log(80));
+function setDiam(d){diam=d; $('d').value=sliderFromD(d); $('dOut').textContent=d<=0?'no leak':(d<10?d.toFixed(1):Math.round(d))+' µm'; document.querySelectorAll('[data-d]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.d===Math.round(d))))}
+$('d').addEventListener('input',e=>setDiam(dFromSlider(+e.target.value)));
+document.querySelectorAll('[data-d]').forEach(b=>b.addEventListener('click',()=>setDiam(+b.dataset.d)));
+$('dt0').addEventListener('input',e=>{dT0=+e.target.value;$('dtOut').textContent=dT0+' K';resetSim()});
+$('bPlay').addEventListener('click',()=>{playing=!playing;$('bPlay').textContent=playing?'Pause':'Play';$('bPlay').setAttribute('aria-pressed',String(playing))});
+$('bReset').addEventListener('click',resetSim);
+document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>{speed=+b.dataset.s;document.querySelectorAll('[data-s]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
+$('bXray').addEventListener('click',e=>{xray=!xray;e.target.setAttribute('aria-pressed',String(xray))});
+$('bLabels').addEventListener('click',e=>{labelsOn=!labelsOn;e.target.setAttribute('aria-pressed',String(labelsOn))});
+$('bSpin').addEventListener('click',e=>{spin=!spin;controls.autoRotate=spin;controls.autoRotateSpeed=1.2;e.target.setAttribute('aria-pressed',String(spin))});
+$('bView').addEventListener('click',()=>{const p=leakPos.clone(); camTo=p.clone().multiplyScalar(2.6).add(new THREE.Vector3(0,0.2,0)); tgtTo=p.clone().multiplyScalar(0.7)});
+let camTo=null,tgtTo=null;
+['d','dt0'].forEach(id=>$(id).dispatchEvent(new Event('input')));
+
+const whoEl=$('who');
+SENS.forEach(s=>{
+  const nm=document.createElement('button'); nm.className='nm'; nm.type='button'; nm.textContent=s.name; nm.addEventListener('click',()=>select(s.k));
+  const bar=document.createElement('div'); bar.className='bar'; bar.innerHTML='<i></i><s style="left:'+(3/12*100)+'%"></s>';
+  const z=document.createElement('span'); z.className='z'; z.id='z_'+s.k;
+  whoEl.append(nm,bar,z); s.bar=bar.querySelector('i'); s.zEl=z;
+});
+function select(k){selected=selected===k?null:k; chips.forEach(c=>c.el.classList.toggle('sel',c.s.k===selected)); updateSel()}
+let lastZ={}, lastVals={};
+function fmt(v,d){return Math.abs(v)>=1000?v.toFixed(0):v.toFixed(d)}
+function updateSel(){
+  const el=$('selInfo'); if(!selected){el.hidden=true;return}
+  if(mode==='lab'){const q=SENS.find(x=>x.k===selected), m=(q.k==='pressure'||q.k==='temperature'); el.hidden=false;
+    el.innerHTML='<b>'+q.code+' · '+q.name+'</b><br>'+q.tip+'<br><span style="font-family:var(--f-mono);color:var(--muted)">'+(m?'Measured in the lab dataset.':'Not measured in the lab dataset.')+'</span>'; return}
+  const s=SENS.find(x=>x.k===selected), v=lastVals[s.k], z=lastZ[s.k]||0;
+  el.hidden=false;
+  el.innerHTML='<b>'+s.code+' · '+s.name+'</b><br>'+s.tip+'<br><span style="font-family:var(--f-mono)">Now '+(v==null?'–':fmt(v,s.k==='vibration'?3:1))+' '+s.unit+
+    (s.sigma?' · noise ±'+s.sigma+' '+s.unit:'')+' · '+(z>=3?'<span style="color:var(--ok)">sees the leak</span>':'<span style="color:var(--muted)">does not see it</span>')+'</span>';
+}
+function cls(d){return d<=0?['No leak','var(--ok)']:d<20?['Micro leak','var(--warn)']:d<120?['Moderate leak','var(--warn)']:['Gross leak','var(--crit)']}
+
+/* ---------------- charts ---------------- */
+function drawChart(cv,series,opts){
+  const dpr=Math.min(window.devicePixelRatio||1,2), w=cv.clientWidth, h=cv.clientHeight; if(!w)return;
+  if(cv.width!==Math.round(w*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}
+  const c=cv.getContext('2d'); c.setTransform(dpr,0,0,dpr,0,0); c.clearRect(0,0,w,h);
+  const padL=46,padR=8,padT=8,padB=18; const tMax=opts.tMax||Math.max(300,hist.length?hist[hist.length-1].t:0);
+  let lo=Infinity,hi=-Infinity; series.forEach(s=>s.pts.forEach(p=>{lo=Math.min(lo,p[1]);hi=Math.max(hi,p[1])}));
+  if(!isFinite(lo)){lo=-1;hi=1} lo=Math.min(lo,0); hi=Math.max(hi,0); const pad=(hi-lo)*0.1||opts.minSpan; if(hi-lo<opts.minSpan){const m=(hi+lo)/2;lo=m-opts.minSpan/2;hi=m+opts.minSpan/2}
+  lo-=pad*0.3; hi+=pad*0.3;
+  const X=t=>padL+(t/tMax)*(w-padL-padR), Y=v=>padT+(1-(v-lo)/(hi-lo))*(h-padT-padB);
+  c.strokeStyle=theme.line; c.fillStyle=theme.muted; c.font='11px '+getComputedStyle(document.body).getPropertyValue('--f-mono'); c.lineWidth=1;
+  const ticks=4; for(let i=0;i<=ticks;i++){const v=lo+(hi-lo)*i/ticks,y=Y(v); c.beginPath();c.moveTo(padL,y);c.lineTo(w-padR,y);c.stroke(); c.textAlign='right';c.fillText(Math.abs(v)>=100?v.toFixed(0):v.toFixed(1),padL-5,y+4)}
+  c.textAlign='center'; for(let t=0;t<=tMax;t+=tMax>=600?300:100){c.fillText(t+'s',X(t),h-4)}
+  const y0=Y(0); c.strokeStyle=theme.muted; c.setLineDash([3,3]); c.beginPath();c.moveTo(padL,y0);c.lineTo(w-padR,y0);c.stroke(); c.setLineDash([]);
+  series.forEach(s=>{c.strokeStyle=theme[s.color]||s.color; c.lineWidth=s.w||2; c.setLineDash(s.dash||[]); c.beginPath(); s.pts.forEach((p,i)=>{i?c.lineTo(X(p[0]),Y(p[1])):c.moveTo(X(p[0]),Y(p[1]))}); c.stroke(); c.setLineDash([])});
+  c.textAlign='left'; const labs=series.filter(q=>q.label); let tot=labs.reduce((n,q)=>n+c.measureText(q.label).width+14,-14), lx=w-padR-tot-4; labs.forEach(q=>{c.fillStyle=theme[q.color]||q.color; c.fillText(q.label,lx,padT+10); lx+=c.measureText(q.label).width+14});
+}
+function drawCharts(){
+  if(!theme.ink)return;
+  if(mode==='lab'){drawLabCharts();return}
+  const m=hist.map(r=>[r.t,(r.p-r.P0)*1000]), refm=hist.map(r=>[r.t,(r.pr-r.P0)*1000]), comp=hist.map(r=>[r.t,(r.pc-r.pc0)*1000]);
+  drawChart($('c1'),[{pts:refm,color:'muted',dash:[4,3],w:1.5,label:'cooling only'},{pts:m,color:'warn',label:'measured, mbar'}],{minSpan:20});
+  drawChart($('c2'),[{pts:comp,color:'accent',label:'corrected, mbar'}],{minSpan:2});
+}
+
+
+/* ---------------- lab data mode: real measured pressure decay (DataSet Temperatue-Pressure.xlsx) ---------------- */
+const DATA=[{"gas":"Nitrogen","cap":100,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1],"P":[5150.0,5150.0,5150.0,5140.0,5130.0,5130.0,5120.0,5120.0,5110.0,5100.0,5100.0,5090.0,5090.0,5080.0,5080.0,5070.0,5070.0,5060.0,5050.0,5050.0,5040.0,5040.0,5030.0,5030.0,5020.0,5010.0,5010.0,5000.0,5000.0,4990.0,4990.0]},{"gas":"Nitrogen","cap":20,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[19.3,19.3,19.4,19.4,19.4,19.4,19.4,19.4,19.4,19.4,19.4,19.4,19.4,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.5,19.6,19.6,19.6,19.6],"P":[5160.0,5141.33,5122.67,5104.0,5085.34,5066.67,5048.0,5029.34,5010.67,4992.01,4973.34,4954.67,4936.01,4917.34,4898.68,4880.01,4861.34,4842.68,4824.01,4805.35,4786.68,4768.01,4749.35,4730.68,4712.02,4693.35,4674.68,4656.02,4637.35,4618.69,4600.02]},{"gas":"Air","cap":100,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.5,20.5,20.5,20.5,20.5,20.5,20.5,20.5,20.5,20.5,20.5],"P":[5120.0,5120.0,5110.0,5110.0,5110.0,5100.0,5100.0,5100.0,5090.0,5090.0,5080.0,5080.0,5070.0,5070.0,5060.0,5060.0,5060.0,5050.0,5050.0,5040.0,5040.0,5040.0,5030.0,5030.0,5020.0,5010.0,5000.0,4990.0,4970.0,4960.0,4950.0]},{"gas":"Air","cap":20,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.4,20.4,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.2,20.2,20.3,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.1,20.2,20.2,20.2],"P":[5090.0,5060.0,5020.0,4990.0,4960.0,4940.0,4910.0,4880.0,4850.0,4830.0,4800.0,4780.0,4740.0,4710.0,4680.0,4650.0,4610.0,4590.0,4560.0,4530.0,4500.0,4480.0,4450.0,4430.0,4400.0,4380.0,4360.0,4340.0,4310.0,4290.0,4270.0]},{"gas":"Argon","cap":100,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.2,20.2,20.2,20.2,20.2,20.2,20.3,20.3,20.3,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.2,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3,20.3],"P":[5250.0,5240.0,5240.0,5230.0,5230.0,5220.0,5210.0,5210.0,5200.0,5200.0,5190.0,5190.0,5180.0,5170.0,5170.0,5160.0,5160.0,5150.0,5140.0,5140.0,5130.0,5120.0,5120.0,5110.0,5110.0,5100.0,5100.0,5090.0,5090.0,5080.0,5080.0]},{"gas":"Argon","cap":20,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9,20.9],"P":[5160.0,5140.0,5110.0,5080.0,5060.0,5030.0,5000.0,4970.0,4940.0,4920.0,4890.0,4860.0,4830.0,4800.0,4780.0,4750.0,4720.0,4700.0,4670.0,4650.0,4620.0,4600.0,4570.0,4550.0,4520.0,4500.0,4470.0,4450.0,4420.0,4400.0,4370.0]},{"gas":"Carbon dioxide","cap":100,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.4,20.5,20.5,20.5,20.5,20.4,20.5,20.4,20.5,20.5,20.5,20.5,20.5,20.5,20.5,20.5],"P":[5240.0,5230.0,5230.0,5220.0,5210.0,5200.0,5200.0,5190.0,5180.0,5170.0,5160.0,5160.0,5150.0,5140.0,5140.0,5130.0,5120.0,5110.0,5100.0,5090.0,5080.0,5080.0,5070.0,5060.0,5050.0,5040.0,5040.0,5030.0,5020.0,5020.0,5010.0]},{"gas":"Carbon dioxide","cap":20,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7,20.7],"P":[5200.0,5160.0,5120.0,5090.0,5050.0,5010.0,4980.0,4950.0,4910.0,4880.0,4850.0,4820.0,4790.0,4760.0,4720.0,4690.0,4660.0,4630.0,4600.0,4570.0,4540.0,4510.0,4480.0,4450.0,4420.0,4390.0,4370.0,4340.0,4310.0,4280.0,4250.0]},{"gas":"Propane-butane","cap":100,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1,20.1],"P":[5260.0,5250.0,5240.0,5230.0,5220.0,5210.0,5200.0,5180.0,5170.0,5160.0,5150.0,5130.0,5120.0,5110.0,5100.0,5090.0,5080.0,5060.0,5050.0,5040.0,5030.0,5020.0,5010.0,5000.0,4990.0,4980.0,4970.0,4960.0,4950.0,4940.0,4930.0]},{"gas":"Propane-butane","cap":20,"t":[0,30,60,90,120,150,180,210,240,270,300,330,360,390,420,450,480,510,540,570,600,630,660,690,720,750,780,810,840,870,900],"T":[19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.6,19.7,19.7,19.7,19.7,19.7,19.7,19.7,19.7],"P":[5070.0,5040.0,5000.0,4970.0,4940.0,4900.0,4870.0,4830.0,4800.0,4770.0,4730.0,4700.0,4670.0,4630.0,4600.0,4570.0,4530.0,4500.0,4460.0,4430.0,4400.0,4360.0,4330.0,4300.0,4260.0,4230.0,4200.0,4170.0,4140.0,4110.0,4070.0]}];
+function fitExp(t,y){const n=t.length,ly=y.map(Math.log),tm=t.reduce((a,b)=>a+b)/n,lm=ly.reduce((a,b)=>a+b)/n;let sxy=0,sxx=0,syy=0;
+  for(let i=0;i<n;i++){sxy+=(t[i]-tm)*(ly[i]-lm);sxx+=(t[i]-tm)*(t[i]-tm);syy+=(ly[i]-lm)*(ly[i]-lm)}
+  const m=sxy/sxx; return {k:-m,a:lm-m*tm,r2:syy?(sxy*sxy)/(sxx*syy):1}}
+DATA.forEach(e=>{e.Pc=e.P.map((p,i)=>p*TREF/(e.T[i]+273.15)); const f=fitExp(e.t,e.Pc); e.k=f.k;e.a=f.a;e.r2=f.r2; e.kraw=fitExp(e.t,e.P).k;
+  e.drop=(1-e.Pc[e.Pc.length-1]/e.Pc[0])*100; e.dT=e.T[e.T.length-1]-e.T[0]; e.tau=1/f.k});
+const KMAX=Math.max.apply(null,DATA.map(e=>e.k*e.P[0])), KALL=Math.max.apply(null,DATA.map(e=>e.k));
+let lab={idx:0,tt:0,playing:true,speed:90};
+const GASES=[...new Set(DATA.map(e=>e.gas))];
+function labAt(e,tt){const n=e.t.length,f=Math.min(tt/30,n-1),i=Math.floor(f),j=Math.min(i+1,n-1),u=f-i;
+  return {P:e.P[i]*(1-u)+e.P[j]*u,T:e.T[i]*(1-u)+e.T[j]*u,Pc:e.Pc[i]*(1-u)+e.Pc[j]*u,i:i,f:f}}
+function labStep(dt){if(lab.playing){lab.tt=Math.min(900,lab.tt+dt*lab.speed); if(lab.tt>=900){lab.playing=false;$('bPlayL').textContent='Play';$('bPlayL').setAttribute('aria-pressed','false')}}}
+function labPr(){const e=DATA[lab.idx];return labAt(e,lab.tt).P/e.P[0]}
+function labLg(){const e=DATA[lab.idx],rel=e.k*labAt(e,lab.tt).P/KMAX;return -6.2+3.4*Math.sqrt(Math.min(1,rel))}
+function labPick(gi,cap){lab.idx=gi*2+(cap===100?0:1);lab.tt=0;lab.playing=true;$('bPlayL').textContent='Pause';$('bPlayL').setAttribute('aria-pressed','true');syncLabUi();updateLab();drawCharts()}
+function syncLabUi(){const e=DATA[lab.idx];
+  document.querySelectorAll('#gasSeg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.g===e.gas)));
+  document.querySelectorAll('#capSeg button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.cap===e.cap)));
+  document.querySelectorAll('#cmp .nm').forEach((b,i)=>b.classList.toggle('on',i===lab.idx));
+  document.querySelectorAll('#cmp .bar i').forEach((b,i)=>b.classList.toggle('sel',i===lab.idx));
+  $('modeHint').textContent='Lab vessel (schematic) · '+e.gas+', '+e.cap+' mm capillary · plume strength follows the measured leak rate'}
+(function buildLabUi(){
+  GASES.forEach((g,gi)=>{const b=document.createElement('button');b.dataset.g=g;b.textContent=g==='Carbon dioxide'?'CO₂':g==='Propane-butane'?'Propane-butane':g;b.addEventListener('click',()=>labPick(gi,DATA[lab.idx].cap));$('gasSeg').appendChild(b)});
+  document.querySelectorAll('#capSeg button').forEach(b=>b.addEventListener('click',()=>labPick(Math.floor(lab.idx/2),+b.dataset.cap)));
+  $('bPlayL').addEventListener('click',()=>{if(lab.tt>=900){lab.tt=0}lab.playing=!lab.playing;$('bPlayL').textContent=lab.playing?'Pause':'Play';$('bPlayL').setAttribute('aria-pressed',String(lab.playing))});
+  $('bResetL').addEventListener('click',()=>labPick(Math.floor(lab.idx/2),DATA[lab.idx].cap));
+  document.querySelectorAll('[data-ls]').forEach(b=>b.addEventListener('click',()=>{lab.speed=+b.dataset.ls;document.querySelectorAll('[data-ls]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
+  $('lscrub').addEventListener('input',e=>{lab.tt=+e.target.value;lab.playing=false;$('bPlayL').textContent='Play';$('bPlayL').setAttribute('aria-pressed','false');updateLab();drawCharts()});
+  const cmp=$('cmp');
+  DATA.forEach((e,i)=>{const nm=document.createElement('button');nm.className='nm';nm.type='button';nm.textContent=(e.gas==='Carbon dioxide'?'CO₂':e.gas)+' · '+e.cap+' mm';nm.addEventListener('click',()=>labPick(Math.floor(i/2),e.cap));
+    const bar=document.createElement('div');bar.className='bar';bar.innerHTML='<i style="width:'+(e.k/KALL*100)+'%"></i>';const z=document.createElement('span');z.className='z';z.textContent=(e.k*1e5).toFixed(1);cmp.append(nm,bar,z)});
+  $('cmpNote').textContent='Leak coefficient k in 10\u207B\u2075 per second (pressure falls as e^(-k t)). Bigger bar, faster leak.';
+})();
+function fmtN(v,d){return v.toFixed(d)}
+function updateLab(){
+  const e=DATA[lab.idx],a=labAt(e,lab.tt);
+  $('lOut').textContent=Math.round(lab.tt)+' s'; if(document.activeElement!==$('lscrub'))$('lscrub').value=Math.round(lab.tt);
+  const dropNow=(1-a.Pc/e.Pc[0])*100, pair=DATA[Math.floor(lab.idx/2)*2+(e.cap===100?1:0)], ratio=e.cap===20?e.k/pair.k:pair.k/e.k;
+  $('lkv').innerHTML=
+   '<dt>Pressure</dt><dd>'+a.P.toFixed(0)+' Pa</dd><dt>Temperature</dt><dd>'+a.T.toFixed(1)+' °C</dd>'+
+   '<dt>Dropped so far (corrected)</dt><dd>'+dropNow.toFixed(2)+' %</dd><dt>Dropped by 900 s</dt><dd>'+e.drop.toFixed(2)+' %</dd>'+
+   '<dt>Leak coefficient k</dt><dd>'+(e.k*1e5).toFixed(2)+' ×10⁻⁵ /s</dd><dt>Time constant τ</dt><dd>'+(e.tau/60).toFixed(0)+' min</dd>'+
+   '<dt>Fit quality R²</dt><dd>'+e.r2.toFixed(4)+'</dd><dt>Temperature drift</dt><dd>'+e.dT.toFixed(1)+' °C</dd>'+
+   '<dt>Short vs long tube</dt><dd>'+ratio.toFixed(1)+'× (ideal 5×)</dd>';
+  chips.forEach(c=>{const m=c.s.k==='pressure'||c.s.k==='temperature'; c.small.textContent=c.s.k==='pressure'?a.P.toFixed(0)+' Pa':c.s.k==='temperature'?a.T.toFixed(1)+' °C':'no data';
+    c.el.classList.remove('warn','crit'); c.el.style.opacity=m?'':'0.45'});
+  updateSel();
+  $('chartNote').textContent='Temperature moved only '+Math.abs(e.dT).toFixed(1)+' °C in this experiment, so the correction changes the curve very little here. In the stage simulation, where the gas cools by 10 K or more, it matters far more.';
+}
+function drawLabCharts(){
+  const e=DATA[lab.idx],a=labAt(e,lab.tt),rev=[],revc=[],all=[],fit=[];
+  e.t.forEach((t,i)=>{all.push([t,e.P[i]-e.P[0]]); if(t<=lab.tt){rev.push([t,e.P[i]-e.P[0]]);revc.push([t,e.Pc[i]-e.Pc[0]])}; fit.push([t,Math.exp(e.a-e.k*t)-e.Pc[0]])});
+  rev.push([lab.tt,a.P-e.P[0]]); revc.push([lab.tt,a.Pc-e.Pc[0]]);
+  drawChart($('c1'),[{pts:all,color:'muted',dash:[4,3],w:1.5,label:'full run'},{pts:rev,color:'warn',label:'measured, Pa'}],{minSpan:20,tMax:900});
+  drawChart($('c2'),[{pts:fit,color:'ok',dash:[5,4],w:1.5,label:'exp. fit'},{pts:revc,color:'accent',label:'corrected, Pa'}],{minSpan:20,tMax:900});
+}
+function setMode(m){
+  mode=m; $('simPanel').hidden=m!=='sim'; $('labPanel').hidden=m!=='lab'; $('modeHint').hidden=m!=='lab';
+  document.querySelectorAll('#modeSeg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===m)));
+  $('modeNote').textContent=m==='sim'?'Physics model of the full stage, all 8 sensors.':'Real measurements: pressure and temperature of 5 gases leaking through 100 mm and 20 mm capillaries over 900 s.';
+  $('c1t').textContent=m==='sim'?'Pressure as measured':'Measured pressure change';
+  $('c2t').textContent=m==='sim'?'After temperature correction':'After temperature correction, with fit';
+  chips.forEach(c=>{c.el.style.opacity=''}); selected=null; chips.forEach(c=>c.el.classList.remove('sel')); $('selInfo').hidden=true;
+  if(m==='lab'){syncLabUi();updateLab()} else {updateReadouts(Pof(st))}
+  drawCharts();
+}
+document.querySelectorAll('#modeSeg button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
+
+/* ---------------- loop ---------------- */
+const tmpV=new THREE.Vector3(); let last=performance.now(), frame=0;
+function updateReadouts(P){
+  const ml=mlNow, d=diam, [cn,cc]=cls(d);
+  const ql=ml*R*TREF, dPm=(P-hist[0].p)*1000, drop=(hist[0].pc-hist[hist.length-1].pc)*1000;
+  const lostG=(hist.length?(newState(dT0).m-st.m):0)*1000;
+  $('kv').innerHTML=
+   '<dt>Simulated time</dt><dd>'+Math.floor(st.t/60)+' min '+String(Math.floor(st.t%60)).padStart(2,'0')+' s</dd>'+
+   '<dt>Pressure</dt><dd>'+P.toFixed(2)+' bar</dd><dt>Gas temperature</dt><dd>'+st.T.toFixed(1)+' K</dd>'+
+   '<dt>Pressure change</dt><dd>'+(dPm>=0?'+':'')+dPm.toFixed(0)+' mbar</dd>'+
+   '<dt>After temperature correction</dt><dd>'+(-drop>=0?'+':'')+(-drop).toFixed(1)+' mbar</dd>'+
+   '<dt>Leak class</dt><dd><span class="badge" style="color:'+cc+'">'+cn+'</span></dd>'+
+   '<dt>Leak flow</dt><dd>'+(ml>0?(ml*1e3<0.01?(ml*1e6).toFixed(2)+' mg/s':ml*1e3<1000?(ml*1e3).toFixed(ml*1e3<1?3:1)+' g/s':'–'):'0')+'</dd>'+
+   '<dt>Leak rate QL</dt><dd>'+(ql>0?ql.toFixed(ql<1?3:1)+' Pa·m³/s':'0')+'</dd>'+
+   '<dt>Gas lost so far</dt><dd>'+(lostG<10?lostG.toFixed(2):lostG.toFixed(0))+' g</dd>';
+  const z=zScores(st,ml,hist); lastZ=z; lastVals=sensorValues(st,ml);
+  SENS.forEach(s=>{const v=z[s.k]||0; s.bar.style.width=Math.min(100,v/12*100)+'%'; s.bar.classList.toggle('hit',v>=3); s.zEl.textContent=s.k==='temperature'?'ref.':(v>=100?'99+':v.toFixed(v<10?1:0))});
+  chips.forEach(c=>{const v=lastVals[c.s.k], zz=z[c.s.k]||0; c.small.textContent=fmt(v,c.s.k==='vibration'?3:1)+' '+c.s.unit; c.el.classList.toggle('crit',zz>=8); c.el.classList.toggle('warn',zz>=3&&zz<8)});
+  updateSel();
+  const verdict=d<=0?'With no leak the corrected curve stays flat, while the measured pressure still falls as the gas cools.':
+    z.pressure>=3?'Pressure alone can now show this leak once it is temperature-corrected.':'Too small for pressure: the corrected curve is buried in sensor noise. Trace gas and acoustic still react.';
+  $('chartNote').textContent=verdict;
+}
+function frameLoop(now){
+  const dt=Math.min((now-last)/1000,0.1); last=now; frame++;
+  if(mode==='lab'){labStep(dt)}
+  else if(playing){accum+=dt*speed; let steps=0; while(accum>=1&&steps<2000){mlNow=stepState(st,diam,1); stepState(ref,0,1); accum-=1; steps++; if(Math.round(st.t)%SAMPLE===0)pushSample()}}
+  if(frame%8===0||(!playing&&frame%20===0)){ if(mode==='lab'){updateLab();drawCharts()} else {const P=Pof(st); if(hist.length){updateReadouts(P);drawCharts()}} }
+  // gas
+  const Pr=mode==='lab'?labPr():Pof(st)/210; gmat.opacity=xray?0.55*Math.min(1,Pr):0; tankMat.opacity=xray?0.16:1; skirtMat.opacity=1;
+  if(xray){const sp=0.012*Math.sqrt(st.T/293);for(let i=0;i<NG;i++){let x=gpos[i*3]+gvel[i*3]*sp,y=gpos[i*3+1]+gvel[i*3+1]*sp,z=gpos[i*3+2]+gvel[i*3+2]*sp;
+    const r=Math.hypot(x,z); if(r>0.93||Math.abs(y)>1.9){gvel[i*3]*=-1;gvel[i*3+1]*=-1;gvel[i*3+2]*=-1;x=gpos[i*3];y=gpos[i*3+1];z=gpos[i*3+2]}
+    gpos[i*3]=x;gpos[i*3+1]=y;gpos[i*3+2]=z} ggeo.attributes.position.needsUpdate=true}
+  // plume
+  const ml=mode==='lab'?0:(diam>0?mdotLeak(Pof(st)*1e5,st.T,diam):0), lg=mode==='lab'?labLg():(ml>0?Math.log10(ml):-9), leakOn=mode==='lab'||ml>0;
+  const rate=leakOn?Math.max(0.6,(lg+6.4)*5):0, speedP=0.8+Math.max(0,lg+6.2)*0.35;
+  let spawn=rate*(dt*60)*0.5; ring.visible=core.visible=(mode==='lab'||diam>0); ring.scale.setScalar(0.8+Math.max(0,lg+6.2)*0.35+0.12*Math.sin(now/180));
+  pmat.size=0.045+Math.max(0,lg+6.2)*0.018;
+  for(let i=0;i<NP;i++){
+    if(plife[i]<=0){ if(spawn>0){spawn--; plife[i]=0.5+Math.random()*0.9;
+        const cone=0.22+Math.max(0,lg+6.2)*0.05; tmpV.set(leakNormal.x+(Math.random()-0.5)*cone*2,(Math.random()-0.5)*cone*2,leakNormal.z+(Math.random()-0.5)*cone*2).normalize();
+        ppos[i*3]=leakPos.x;ppos[i*3+1]=leakPos.y;ppos[i*3+2]=leakPos.z; pvel[i*3]=tmpV.x*speedP;pvel[i*3+1]=tmpV.y*speedP;pvel[i*3+2]=tmpV.z*speedP} else {ppos[i*3+1]=-999} }
+    else{plife[i]-=dt; ppos[i*3]+=pvel[i*3]*dt;ppos[i*3+1]+=pvel[i*3+1]*dt;ppos[i*3+2]+=pvel[i*3+2]*dt; pvel[i*3+1]-=0.15*dt; pvel[i*3]*=0.985;pvel[i*3+1]*=0.985;pvel[i*3+2]*=0.985}
+  }
+  pgeo.attributes.position.needsUpdate=true;
+  if(camTo){camera.position.lerp(camTo,0.08); controls.target.lerp(tgtTo,0.08); if(camera.position.distanceTo(camTo)<0.05)camTo=null}
+  controls.update(); renderer.render(scene,camera);
+  // labels
+  const w=stage.clientWidth,h=stage.clientHeight;
+  chips.forEach(c=>{
+    tmpV.copy(c.pos).project(camera); const vis=labelsOn&&tmpV.z<1;
+    const facing=c.pos.clone().setY(0).normalize().dot(camera.position.clone().setY(0).normalize())>-0.15;
+    if(vis&&facing){c.el.style.transform='translate('+((tmpV.x*0.5+0.5)*w+10)+'px,'+((-tmpV.y*0.5+0.5)*h-14)+'px)';c.el.style.display=''} else c.el.style.display='none';
+    c.m.visible=facing;
+  });
+  requestAnimationFrame(frameLoop);
+}
+if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){/* no auto spin */}
+setDiam(60); readTheme(); resetSim(); updateReadouts(Pof(st)); requestAnimationFrame(frameLoop);
+})();
+</script>
+
+</body>
+</html>
